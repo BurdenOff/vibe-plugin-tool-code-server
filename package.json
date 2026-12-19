@@ -56,10 +56,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Algoshred/vibe-plugin-tool-code-server.git"
+    "url": "git+https://github.com/BurdenOff/vibe-plugin-tool-code-server.git"
   },
   "bugs": {
-    "url": "https://github.com/Algoshred/vibe-plugin-tool-code-server/issues"
+    "url": "https://github.com/BurdenOff/vibe-plugin-tool-code-server/issues"
   },
   "homepage": "https://vibecontrols.com",
   "publishConfig": {
