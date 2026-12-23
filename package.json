@@ -35,7 +35,7 @@
     "url": "https://github.com/tvvignesh"
   },
   "license": "MIT",
-  "description": "Browser-based VS Code via code-server \u2014 reverse-proxied through the VibeControls agent",
+  "description": "Browser-based VS Code via code-server — reverse-proxied through the VibeControls agent",
   "devDependencies": {
     "@burdenoff/toolchain": "2026.1107.14",
     "@types/bun": "^1.4.4",
