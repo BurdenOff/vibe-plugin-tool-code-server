@@ -29,6 +29,8 @@ export interface CodeServerStatus {
   installed: boolean;
   installing: boolean;
   running: boolean;
+  /** False when the current OS does not support native code-server installation (e.g. Windows). */
+  supported?: boolean;
   pid?: number;
   port?: number;
   workspacePath?: string;

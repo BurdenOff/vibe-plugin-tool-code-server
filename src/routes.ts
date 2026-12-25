@@ -26,6 +26,8 @@ import {
   checkInstallation,
   installCodeServer,
   getBinaryPath,
+  isWindowsPlatform,
+  WINDOWS_UNSUPPORTED_MESSAGE,
 } from "./lib/installer.js";
 import {
   startCodeServer,
@@ -37,9 +39,27 @@ import {
 let isInstalling = false;
 let installError: string | null = null;
 
-export function createCodeServerRoutes(hostServices: HostServices): Elysia {
+export interface CodeServerRoutesOptions {
+  /** Overrides `process.platform`. Tests only. */
+  platform?: NodeJS.Platform;
+  /** Overrides installation check. Tests only. */
+  checkInstall?: typeof checkInstallation;
+  /** Overrides binary lookup. Tests only. */
+  getBin?: typeof getBinaryPath;
+  /** Overrides installer execution. Tests only. */
+  install?: typeof installCodeServer;
+}
+
+export function createCodeServerRoutes(
+  hostServices: HostServices,
+  options: CodeServerRoutesOptions = {},
+): Elysia {
   // Storage is required for installer state — narrow via a structural cast.
   const storage = hostServices.storage as unknown as AgentStorageProvider;
+  const platform = options.platform ?? process.platform;
+  const checkInstall = options.checkInstall ?? checkInstallation;
+  const getBin = options.getBin ?? getBinaryPath;
+  const runInstall = options.install ?? installCodeServer;
 
   const app = new RoutesBuilder("code-server", hostServices)
     .withPrefix("/api/code-server")
@@ -50,18 +70,24 @@ export function createCodeServerRoutes(hostServices: HostServices): Elysia {
 
     // GET /api/code-server/status
     .get("/status", async () => {
-      const installInfo = await checkInstallation(storage);
+      const installInfo = await checkInstall(storage);
       const processStatus = getProcessStatus();
+      const unsupportedWindows =
+        !installInfo.installed && isWindowsPlatform(platform);
 
       return {
         installed: installInfo.installed,
         installing: isInstalling,
         running: processStatus.running,
+        supported: !unsupportedWindows,
         pid: processStatus.pid,
         port: processStatus.port,
         workspacePath: processStatus.workspacePath,
         version: installInfo.version,
-        error: installError || processStatus.error || undefined,
+        error:
+          installError ||
+          processStatus.error ||
+          (unsupportedWindows ? WINDOWS_UNSUPPORTED_MESSAGE : undefined),
       };
     })
 
@@ -73,12 +99,24 @@ export function createCodeServerRoutes(hostServices: HostServices): Elysia {
       }
 
       // Check if already installed
-      const check = await checkInstallation(storage);
+      const check = await checkInstall(storage);
       if (check.installed) {
         return {
           message: "code-server is already installed",
           version: check.version,
           binaryPath: check.binaryPath,
+        };
+      }
+
+      // Fail immediately on Windows with a clear explanation and alternatives
+      // instead of returning 200 "Installation started" and failing in the
+      // background (BOFF-33850).
+      if (isWindowsPlatform(platform)) {
+        installError = WINDOWS_UNSUPPORTED_MESSAGE;
+        set.status = 400;
+        return {
+          error: WINDOWS_UNSUPPORTED_MESSAGE,
+          code: "UNSUPPORTED_PLATFORM",
         };
       }
 
@@ -89,7 +127,7 @@ export function createCodeServerRoutes(hostServices: HostServices): Elysia {
       // Fire and forget — caller polls /status
       void (async () => {
         try {
-          const result = await installCodeServer(storage);
+          const result = await runInstall(storage, undefined, platform);
           if (!result.success) {
             installError = result.error || "Installation failed";
           }
@@ -111,12 +149,18 @@ export function createCodeServerRoutes(hostServices: HostServices): Elysia {
       const { workspacePath, port } = (body as StartBody) || {};
 
       // Ensure installed
-      const binaryPath = await getBinaryPath(storage);
+      const binaryPath = await getBin(storage);
       if (!binaryPath) {
         set.status = 400;
+        if (isWindowsPlatform(platform)) {
+          return {
+            error: WINDOWS_UNSUPPORTED_MESSAGE,
+            code: "UNSUPPORTED_PLATFORM",
+          };
+        }
         return {
           error:
-            "code-server is not installed. POST /api/code-server/install first",
+            "code-server is not installed. Run `vibe code-server install` (or POST /api/code-server/install) first.",
         };
       }
 
@@ -149,9 +193,15 @@ export function createCodeServerRoutes(hostServices: HostServices): Elysia {
     .post("/restart", async ({ body, set }) => {
       const { workspacePath } = (body as RestartBody) || {};
 
-      const binaryPath = await getBinaryPath(storage);
+      const binaryPath = await getBin(storage);
       if (!binaryPath) {
         set.status = 400;
+        if (isWindowsPlatform(platform)) {
+          return {
+            error: WINDOWS_UNSUPPORTED_MESSAGE,
+            code: "UNSUPPORTED_PLATFORM",
+          };
+        }
         return { error: "code-server is not installed" };
       }
 
@@ -171,7 +221,86 @@ export function createCodeServerRoutes(hostServices: HostServices): Elysia {
           error: err instanceof Error ? err.message : "Failed to restart",
         };
       }
-    });
+    })
+
+    // GET /api/code-server/prereqs/status
+    .get("/prereqs/status", async () => {
+      const check = await checkInstall(storage);
+      if (check.installed) {
+        return { satisfied: true, missing: [] };
+      }
+      if (isWindowsPlatform(platform)) {
+        return {
+          satisfied: false,
+          missing: [
+            {
+              name: "code-server",
+              kind: "manual" as const,
+              requiresSudo: false,
+              description: WINDOWS_UNSUPPORTED_MESSAGE,
+              detected: "code-server is not supported natively on Windows",
+            },
+          ],
+        };
+      }
+      return {
+        satisfied: false,
+        missing: [
+          {
+            name: "code-server",
+            kind: "binary" as const,
+            requiresSudo: false,
+            description:
+              "Browser-based VS Code (code-server). Install via `vibe code-server install` or https://code-server.dev/install.sh.",
+            detected: "code-server binary not found",
+          },
+        ],
+      };
+    })
+
+    // POST /api/code-server/prereqs/install
+    .post("/prereqs/install", async () => {
+      const check = await checkInstall(storage);
+      if (check.installed) {
+        return { ok: true, installed: [], pendingSudo: [], errors: [] };
+      }
+      if (isWindowsPlatform(platform)) {
+        return {
+          ok: false,
+          installed: [],
+          pendingSudo: [],
+          errors: [
+            {
+              name: "code-server",
+              message: WINDOWS_UNSUPPORTED_MESSAGE,
+            },
+          ],
+        };
+      }
+      const result = await runInstall(storage, undefined, platform);
+      if (result.success) {
+        return {
+          ok: true,
+          installed: ["code-server"],
+          pendingSudo: [],
+          errors: [],
+        };
+      }
+      return {
+        ok: false,
+        installed: [],
+        pendingSudo: [],
+        errors: [
+          {
+            name: "code-server",
+            message: result.error ?? "code-server installation failed",
+          },
+        ],
+      };
+    })
+
+    // POST /api/code-server/prereqs/uninstall
+    .post("/prereqs/uninstall", () => ({ ok: true }));
 
   return wired as unknown as Elysia;
 }

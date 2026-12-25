@@ -15,6 +15,21 @@ const KEY_INSTALLED = "installed";
 const KEY_VERSION = "version";
 const KEY_BINARY_PATH = "binary-path";
 
+/**
+ * Clear, actionable message surfaced on Windows whenever automated installation
+ * or launch of code-server is attempted without a preinstalled binary
+ * (BOFF-33850). Upstream code-server does not publish native Windows builds, so
+ * sending users to the Plugins tab or GitHub Releases cannot succeed.
+ */
+export const WINDOWS_UNSUPPORTED_MESSAGE =
+  "Automated code-server installation is unsupported on Windows because code-server does not provide native Windows builds. To use Open Editor, run the VibeControls agent in WSL, Linux, or macOS, or open your project in local VS Code.";
+
+export function isWindowsPlatform(
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === "win32";
+}
+
 /** Paths where code-server may be found after installation */
 const SEARCH_PATHS = [
   path.join(os.homedir(), ".local", "bin", "code-server"),
@@ -102,20 +117,21 @@ export async function checkInstallation(storage: StorageProvider): Promise<{
 export async function installCodeServer(
   storage: StorageProvider,
   onLog?: (line: string) => void,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<{ success: boolean; binaryPath: string | null; error?: string }> {
   onLog?.("Downloading and installing code-server...");
 
   try {
-    // The official install script is bash-only. On Windows, point the user
-    // at the standalone download (code-server doesn't ship an installer
-    // we can pipe through `cmd /c`). Refuse cleanly rather than spawn a
-    // missing `sh`.
-    if (process.platform === "win32") {
+    // Upstream code-server does not ship native Windows builds and its install
+    // script is POSIX sh-only. Refuse cleanly with actionable alternatives
+    // instead of spawning `sh` or pointing users to a non-existent Windows
+    // installer (BOFF-33850).
+    if (isWindowsPlatform(platform)) {
+      onLog?.(WINDOWS_UNSUPPORTED_MESSAGE);
       return {
         success: false,
         binaryPath: null,
-        error:
-          "Automated install is unsupported on Windows. Install code-server manually from https://github.com/coder/code-server/releases and re-run.",
+        error: WINDOWS_UNSUPPORTED_MESSAGE,
       };
     }
     const installPrefix = path.join(os.homedir(), ".local");
