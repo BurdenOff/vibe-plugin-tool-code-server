@@ -53,8 +53,14 @@ export type {
  * agent reads from the registry (`publicPaths` allowlist) that the SDK
  * contract leaves to the host implementation.
  */
-type CodeServerVibePlugin = VibePlugin & {
+type CodeServerVibePlugin = Omit<VibePlugin, "prerequisites"> & {
   publicPaths?: string[];
+  prerequisites?: Array<{
+    name: string;
+    kind: "binary" | "npm" | "pip" | "cargo" | "manual";
+    requiresSudo: boolean;
+    description?: string;
+  }>;
 };
 
 /**
@@ -157,6 +163,15 @@ export const createPlugin: VibePluginFactory = (
     cliCommand: "code-server",
     apiPrefix: "/api/code-server",
     publicPaths: ["/code-server/"],
+    prerequisites: [
+      {
+        name: "code-server",
+        kind: "binary",
+        requiresSudo: false,
+        description:
+          "Browser-based VS Code (code-server) on Linux/macOS/WSL; unsupported natively on Windows",
+      },
+    ],
 
     async onServerStart(app: unknown, hostServices: HostServices) {
       await lifecycle.onServerStart(app, hostServices);
@@ -218,10 +233,20 @@ export const createPlugin: VibePluginFactory = (
         try {
           const storage =
             hostServices.storage as unknown as import("./types.js").AgentStorageProvider;
-          const { checkInstallation, installCodeServer } =
-            await import("./lib/installer.js");
+          const {
+            checkInstallation,
+            installCodeServer,
+            isWindowsPlatform,
+            WINDOWS_UNSUPPORTED_MESSAGE,
+          } = await import("./lib/installer.js");
           const status = await checkInstallation(storage);
           if (status.installed) return;
+          if (isWindowsPlatform()) {
+            process.stderr.write(
+              `  Plugin 'code-server': ${WINDOWS_UNSUPPORTED_MESSAGE}\n`,
+            );
+            return;
+          }
           process.stdout.write(
             "  Plugin 'code-server': binary not found — installing in the background...\n",
           );
@@ -376,5 +401,14 @@ export const createPlugin: VibePluginFactory = (
 
   return plugin;
 };
+
+export {
+  isWindowsPlatform,
+  WINDOWS_UNSUPPORTED_MESSAGE,
+} from "./lib/installer.js";
+export {
+  createCodeServerRoutes,
+  type CodeServerRoutesOptions,
+} from "./routes.js";
 
 export default createPlugin;
