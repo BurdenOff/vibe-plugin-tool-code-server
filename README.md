@@ -22,6 +22,18 @@ npm install @vibecontrols/vibe-plugin-tool-code-server
 
 **Tool** plugins surface a single capability on the agent's REST surface and (where applicable) an iframe-mounted UI. They run independently of any meta plugin.
 
+## CLI
+
+```bash
+vibe code-server status            # installed?, running?, port
+vibe code-server install           # install code-server on this machine
+vibe code-server start --path ~/project [--port 8080]
+vibe code-server restart --path ~/other-project
+vibe code-server stop
+```
+
+Every command talks to the agent this CLI targets (the default profile's agent, else `http://localhost:3005`) with the key the agent CLI hands to plugin commands. To reach another local agent, pass `--agent-url http://localhost:<port>` (`vibe list` shows the ports) or set `AGENT_BASE_URL`. `AGENT_API_KEY` overrides the key and is never sent to an agent on another machine unless `VIBECONTROLS_SEND_API_KEY_TO_REMOTE=1` is set. `--json` prints machine-readable output. When the agent refuses the key, has not loaded this plugin or does not answer, the error says what to do next.
+
 ## Upstream
 
 - **code-server** — <https://github.com/coder/code-server>

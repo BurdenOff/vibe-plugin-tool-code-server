@@ -91,7 +91,7 @@
     "minimatch": ">=3.1.3"
   },
   "dependencies": {
-    "@vibecontrols/plugin-sdk": "2026.601.1"
+    "@vibecontrols/plugin-sdk": "2026.1225.2"
   },
   "packageManager": "bun@1.5.0",
   "boff": {
