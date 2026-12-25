@@ -31,6 +31,12 @@ import {
   type VibePluginFactory,
 } from "@vibecontrols/plugin-sdk";
 
+import {
+  agentRequest,
+  resolveAgentTarget,
+  type TargetFlags,
+} from "@vibecontrols/plugin-sdk/agent-client";
+
 import type { CodeServerStatus } from "./types.js";
 import { getRunningPort, stopCodeServer } from "./lib/process.js";
 import { interactiveDetail } from "./utils/interactive.js";
@@ -66,20 +72,33 @@ type CodeServerHostServices = HostServices & {
 // CLI helpers
 // ---------------------------------------------------------------------------
 
-const AGENT_BASE_URL = process.env.VIBE_AGENT_URL ?? "http://localhost:3005";
-const API_KEY = process.env.VIBE_AGENT_API_KEY ?? "";
+const PLUGIN_PACKAGE = "@vibecontrols/vibe-plugin-tool-code-server";
 
-async function apiFetch(
-  urlPath: string,
-  options?: RequestInit,
-): Promise<Response> {
-  return fetch(`${AGENT_BASE_URL}${urlPath}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      "x-agent-api-key": API_KEY,
-      ...options?.headers,
-    },
+const AGENT_URL_FLAG = "--agent-url <url>";
+const AGENT_URL_HELP =
+  "Agent to talk to (default: the agent this CLI targets, else http://localhost:3005)";
+
+/**
+ * One call to the agent's code-server API for a CLI command (BOFF-33909).
+ * The commands used to call http://localhost:3005 with VIBE_AGENT_API_KEY,
+ * which the agent never sets, so `vibe code-server status` answered
+ * Unauthorized and an agent on another port was unreachable. The plugin
+ * SDK's agent client resolves the agent (`--agent-url`, the environment,
+ * the host CLI), its key and the profile-scoped path, and its errors say
+ * what to do next.
+ */
+export async function codeServerRequest<T>(
+  hostServices: HostServices | undefined,
+  flags: TargetFlags,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+  fetchImpl?: typeof fetch,
+): Promise<T> {
+  const target = await resolveAgentTarget(flags, hostServices);
+  return agentRequest<T>(target, method, `/code-server${path}`, body, {
+    pluginPackage: PLUGIN_PACKAGE,
+    fetchImpl,
   });
 }
 
@@ -243,8 +262,14 @@ export const createPlugin: VibePluginFactory = (
       return { reaped: ["code-server process"] };
     },
 
-    onCliSetup(programArg: unknown) {
+    onCliSetup(programArg: unknown, cliHost?: HostServices) {
       const program = programArg as Command;
+      const call = <T>(
+        flags: TargetFlags,
+        method: "GET" | "POST",
+        path: string,
+        body?: unknown,
+      ) => codeServerRequest<T>(cliHost, flags, method, path, body);
       const cs = program
         .command("code-server")
         .description("Browser-based VS Code via code-server");
@@ -254,13 +279,11 @@ export const createPlugin: VibePluginFactory = (
         .description("Show code-server status")
         .option("--json", "Emit JSON")
         .option("--plain", "Force plain text output")
-        .action(async (opts: OutputFlags) => {
+        .option(AGENT_URL_FLAG, AGENT_URL_HELP)
+        .action(async (opts: OutputFlags & TargetFlags) => {
           await runMultimode<CodeServerStatus>({
             mode: pickOutputMode(opts),
-            fetchData: async () => {
-              const res = await apiFetch("/api/code-server/status");
-              return (await res.json()) as CodeServerStatus;
-            },
+            fetchData: () => call<CodeServerStatus>(opts, "GET", "/status"),
             plain: (data) => {
               process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
             },
@@ -278,12 +301,10 @@ export const createPlugin: VibePluginFactory = (
       cs.command("install")
         .description("Install code-server on this machine")
         .option("--json", "Emit JSON")
-        .action(async (opts: OutputFlags) => {
+        .option(AGENT_URL_FLAG, AGENT_URL_HELP)
+        .action(async (opts: OutputFlags & TargetFlags) => {
           if (!opts.json) process.stdout.write("Installing code-server...\n");
-          const res = await apiFetch("/api/code-server/install", {
-            method: "POST",
-          });
-          const data = await res.json();
+          const data = await call<unknown>(opts, "POST", "/install");
           if (
             maybePrintJson(opts, { ok: true, action: "install", result: data })
           )
@@ -297,17 +318,23 @@ export const createPlugin: VibePluginFactory = (
         .option("--path <dir>", "Workspace directory to open")
         .option("--port <port>", "Port to bind to")
         .option("--json", "Emit JSON")
+        .option(AGENT_URL_FLAG, AGENT_URL_HELP)
         .action(
-          async (opts: { path?: string; port?: string } & OutputFlags) => {
+          async (
+            opts: { path?: string; port?: string } & OutputFlags & TargetFlags,
+          ) => {
             const body: Record<string, unknown> = {};
             if (opts.path) body.workspacePath = opts.path;
-            if (opts.port) body.port = parseInt(opts.port, 10);
-
-            const res = await apiFetch("/api/code-server/start", {
-              method: "POST",
-              body: JSON.stringify(body),
-            });
-            const data = await res.json();
+            if (opts.port) {
+              const port = Number.parseInt(opts.port, 10);
+              if (!Number.isInteger(port) || port < 1 || port > 65535) {
+                throw new Error(
+                  `--port must be a number from 1 to 65535, got '${opts.port}'.`,
+                );
+              }
+              body.port = port;
+            }
+            const data = await call<unknown>(opts, "POST", "/start", body);
             if (
               maybePrintJson(opts, { ok: true, action: "start", result: data })
             )
@@ -320,11 +347,9 @@ export const createPlugin: VibePluginFactory = (
       cs.command("stop")
         .description("Stop code-server")
         .option("--json", "Emit JSON")
-        .action(async (opts: OutputFlags) => {
-          const res = await apiFetch("/api/code-server/stop", {
-            method: "POST",
-          });
-          const data = await res.json();
+        .option(AGENT_URL_FLAG, AGENT_URL_HELP)
+        .action(async (opts: OutputFlags & TargetFlags) => {
+          const data = await call<unknown>(opts, "POST", "/stop");
           if (maybePrintJson(opts, { ok: true, action: "stop", result: data }))
             return;
           process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
@@ -335,15 +360,11 @@ export const createPlugin: VibePluginFactory = (
         .description("Restart code-server with optional new workspace")
         .option("--path <dir>", "New workspace directory")
         .option("--json", "Emit JSON")
-        .action(async (opts: { path?: string } & OutputFlags) => {
+        .option(AGENT_URL_FLAG, AGENT_URL_HELP)
+        .action(async (opts: { path?: string } & OutputFlags & TargetFlags) => {
           const body: Record<string, unknown> = {};
           if (opts.path) body.workspacePath = opts.path;
-
-          const res = await apiFetch("/api/code-server/restart", {
-            method: "POST",
-            body: JSON.stringify(body),
-          });
-          const data = await res.json();
+          const data = await call<unknown>(opts, "POST", "/restart", body);
           if (
             maybePrintJson(opts, { ok: true, action: "restart", result: data })
           )
