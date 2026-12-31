@@ -14,7 +14,7 @@
     "format:check": "bun fmt --check",
     "type:check": "boff gate -- bun check --no-pretty",
     "test": "bun test",
-    "clean": "rimraf dist",
+    "clean": "rm -rf dist",
     "prebuild": "bun run clean",
     "prepublishOnly": "bun run build",
     "sanity": "boff sanity",
@@ -42,7 +42,6 @@
     "commander": "^15.0.0",
     "elysia": "^1.4.29",
     "knip": "^6.49.0",
-    "rimraf": "^6.1.4",
     "typescript": "6.0.3"
   },
   "peerDependencies": {
